@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## StudySprint architecture
+- Keep study calculations and form validation in a pure helper module with focused tests, so dashboard totals, alerts, and filters share one trusted source.
+- Keep planner state in the browser and persist it through localStorage only, matching the no-account, no-backend product requirement.

@@ -1,0 +1,180 @@
+export const DEFAULT_WEEKLY_GOAL_HOURS = 10;
+
+export const STANDARD_SUBJECTS = [
+  "Maths",
+  "Physics",
+  "Chemistry",
+  "Biology",
+  "Science",
+  "English",
+  "History",
+] as const;
+
+export type StudySession = {
+  id: string;
+  date: string;
+  subject: string;
+  minutes: number;
+  confidence: number;
+};
+
+export type SessionDraft = {
+  date: string;
+  subject: string;
+  minutes: string;
+  confidence: number;
+};
+
+export type SessionErrors = Partial<Record<keyof SessionDraft, string>>;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function localDateString(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function parseLocalDate(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return null;
+  }
+  return date;
+}
+
+export function validateSessionDraft(draft: SessionDraft, today: Date): SessionErrors {
+  const errors: SessionErrors = {};
+  const date = parseLocalDate(draft.date);
+  const subject = draft.subject.trim();
+  const minutes = Number(draft.minutes);
+
+  if (!draft.date.trim()) {
+    errors.date = "Choose a study date.";
+  } else if (!date) {
+    errors.date = "Enter a valid calendar date.";
+  } else if (draft.date > localDateString(today)) {
+    errors.date = "Study sessions can’t be dated in the future.";
+  }
+
+  if (!subject) errors.subject = "Enter or choose a subject.";
+
+  if (!draft.minutes.trim()) {
+    errors.minutes = "Enter the minutes you studied.";
+  } else if (!Number.isInteger(minutes) || minutes <= 0) {
+    errors.minutes = "Minutes must be a whole number greater than zero.";
+  }
+
+  if (!Number.isInteger(draft.confidence) || draft.confidence < 1 || draft.confidence > 5) {
+    errors.confidence = "Choose a confidence rating from 1 to 5.";
+  }
+
+  return errors;
+}
+
+export function createSampleSessions(today: Date): StudySession[] {
+  const samples = [
+    { subject: "Maths", minutes: 65, confidence: 4, daysAgo: 0 },
+    { subject: "Physics", minutes: 45, confidence: 3, daysAgo: 1 },
+    { subject: "Chemistry", minutes: 50, confidence: 3, daysAgo: 3 },
+    { subject: "Biology", minutes: 60, confidence: 5, daysAgo: 5 },
+    { subject: "English", minutes: 40, confidence: 4, daysAgo: 6 },
+  ];
+
+  return samples.map((sample, index) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - sample.daysAgo);
+    return {
+      id: `sample-${index + 1}`,
+      date: localDateString(date),
+      subject: sample.subject,
+      minutes: sample.minutes,
+      confidence: sample.confidence,
+    };
+  });
+}
+
+export function sessionsInLastSevenDays(sessions: StudySession[], today: Date): StudySession[] {
+  const todayKey = localDateString(today);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+  const startKey = localDateString(start);
+  return sessions.filter((session) => session.date >= startKey && session.date <= todayKey);
+}
+
+export function sortSessionsNewestFirst(sessions: StudySession[]): StudySession[] {
+  return [...sessions].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+}
+
+export function getSubjectMinutes(sessions: StudySession[]): { subject: string; minutes: number }[] {
+  const totals = new Map<string, number>();
+  for (const session of sessions) {
+    totals.set(session.subject, (totals.get(session.subject) ?? 0) + session.minutes);
+  }
+  return [...totals.entries()]
+    .map(([subject, minutes]) => ({ subject, minutes }))
+    .sort((a, b) => b.minutes - a.minutes || a.subject.localeCompare(b.subject));
+}
+
+export function getWeakestSubject(sessions: StudySession[]): { subject: string; average: number } | null {
+  if (sessions.length === 0) return null;
+  const ratings = new Map<string, { total: number; count: number }>();
+  for (const session of sessions) {
+    const current = ratings.get(session.subject) ?? { total: 0, count: 0 };
+    current.total += session.confidence;
+    current.count += 1;
+    ratings.set(session.subject, current);
+  }
+
+  const weakest = [...ratings.entries()]
+    .map(([subject, value]) => ({ subject, average: value.total / value.count }))
+    .sort((a, b) => a.average - b.average || a.subject.localeCompare(b.subject))[0];
+  return weakest ?? null;
+}
+
+export function getInactivityAlerts(
+  sessions: StudySession[],
+  today: Date,
+): { subject: string; days: number }[] {
+  const todayOrdinal = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const lastStudied = new Map<string, string>();
+
+  for (const session of sessions) {
+    const current = lastStudied.get(session.subject);
+    if (!current || session.date > current) lastStudied.set(session.subject, session.date);
+  }
+
+  return [...lastStudied.entries()]
+    .map(([subject, date]) => {
+      const parsed = parseLocalDate(date);
+      if (!parsed) return null;
+      const ordinal = Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      return { subject, days: Math.floor((todayOrdinal - ordinal) / DAY_MS) };
+    })
+    .filter((entry): entry is { subject: string; days: number } => entry !== null && entry.days >= 3)
+    .sort((a, b) => b.days - a.days || a.subject.localeCompare(b.subject));
+}
+
+export function getGoalProgress(totalMinutes: number, goalHours: number) {
+  const studiedHours = totalMinutes / 60;
+  const remainingHours = Math.max(0, goalHours - studiedHours);
+  return {
+    percent: goalHours > 0 ? Math.min(100, Math.round((studiedHours / goalHours) * 100)) : 0,
+    remainingHours: Math.round(remainingHours * 10) / 10,
+    isMet: studiedHours >= goalHours,
+  };
+}
+
+export function formatStudyTime(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (hours === 0) return `${remainder}m`;
+  if (remainder === 0) return `${hours}h`;
+  return `${hours}h ${remainder}m`;
+}
