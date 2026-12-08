@@ -513,7 +513,7 @@ function StudySprint() {
                   value={form.date}
                   onChange={(date) => updateForm({ date })}
                   placeholder="Choose a date"
-                  disabledAfter={today ?? undefined}
+                  {...(today ? { disabledAfter: today } : {})}
                 />
                 {errors.date ? <InlineError>{errors.date}</InlineError> : null}
               </div>
