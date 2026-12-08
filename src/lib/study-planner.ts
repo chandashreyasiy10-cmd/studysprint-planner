@@ -10,6 +10,12 @@ export const STANDARD_SUBJECTS = [
   "History",
 ] as const;
 
+export const PEER_STUDENTS = [
+  { name: "Aarav", hours: 14 },
+  { name: "Diya", hours: 11 },
+  { name: "Kabir", hours: 8 },
+] as const;
+
 export type StudySession = {
   id: string;
   date: string;
@@ -169,6 +175,76 @@ export function getGoalProgress(totalMinutes: number, goalHours: number) {
     remainingHours: Math.round(remainingHours * 10) / 10,
     isMet: studiedHours >= goalHours,
   };
+}
+
+export function createDefaultExamDate(today: Date): string {
+  return localDateString(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90));
+}
+
+export function getDaysUntilDate(dateValue: string, today: Date): number | null {
+  const date = parseLocalDate(dateValue);
+  if (!date) return null;
+  const todayOrdinal = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const dateOrdinal = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.floor((dateOrdinal - todayOrdinal) / DAY_MS);
+}
+
+export function getStudyStreak(sessions: StudySession[], today: Date) {
+  const todayKey = localDateString(today);
+  const studyDates = [...new Set(sessions.map((session) => session.date))]
+    .filter((date) => date <= todayKey && parseLocalDate(date) !== null)
+    .sort((a, b) => b.localeCompare(a));
+  const latestDate = studyDates[0];
+
+  if (!latestDate) {
+    return { days: 0, protected: false, needsSessionToday: true };
+  }
+
+  const daysSinceLatest = getDaysUntilDate(todayKey, parseLocalDate(latestDate) ?? today);
+  if (daysSinceLatest > 2) {
+    return { days: 0, protected: false, needsSessionToday: true };
+  }
+
+  let days = 1;
+  let shieldUsed = daysSinceLatest === 2;
+  let previousDate = latestDate;
+
+  for (const date of studyDates.slice(1)) {
+    const gap = getDaysUntilDate(previousDate, parseLocalDate(date) ?? today);
+    if (gap === 1) {
+      days += 1;
+      previousDate = date;
+    } else if (gap === 2 && !shieldUsed) {
+      days += 1;
+      shieldUsed = true;
+      previousDate = date;
+    } else {
+      break;
+    }
+  }
+
+  return {
+    days,
+    protected: shieldUsed,
+    needsSessionToday: daysSinceLatest > 0,
+  };
+}
+
+export function getPeerPace(totalMinutes: number) {
+  const userHours = totalMinutes / 60;
+  const rank = 1 + PEER_STUDENTS.filter((peer) => peer.hours > userHours).length;
+  const nextClassmate = PEER_STUDENTS
+    .filter((peer) => peer.hours > userHours)
+    .sort((a, b) => a.hours - b.hours)[0];
+  const hoursToOvertake = nextClassmate
+    ? Math.ceil((nextClassmate.hours - userHours + 0.01) * 10) / 10
+    : 0;
+  const leaderboard = [
+    ...PEER_STUDENTS.map((peer) => ({ ...peer, isUser: false })),
+    { name: "You", hours: userHours, isUser: true },
+  ].sort((a, b) => b.hours - a.hours || Number(b.isUser) - Number(a.isUser));
+
+  return { userHours, rank, nextClassmate, hoursToOvertake, leaderboard };
 }
 
 export function formatStudyTime(minutes: number): string {
