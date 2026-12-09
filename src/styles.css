@@ -70,6 +70,17 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-violet-accent: var(--violet-accent);
+  --color-subject-maths: var(--subject-maths);
+  --color-subject-maths-foreground: var(--subject-maths-foreground);
+  --color-subject-physics: var(--subject-physics);
+  --color-subject-physics-foreground: var(--subject-physics-foreground);
+  --color-subject-chemistry: var(--subject-chemistry);
+  --color-subject-chemistry-foreground: var(--subject-chemistry-foreground);
+  --color-subject-biology: var(--subject-biology);
+  --color-subject-biology-foreground: var(--subject-biology-foreground);
+  --color-subject-english: var(--subject-english);
+  --color-subject-english-foreground: var(--subject-english-foreground);
   --font-display: "Georgia", "Times New Roman", serif;
   --font-sans: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
 }
@@ -108,6 +119,17 @@
   --sidebar-accent-foreground: oklch(0.31 0.08 266);
   --sidebar-border: oklch(0.9 0.02 258);
   --sidebar-ring: oklch(0.64 0.13 267);
+  --violet-accent: oklch(0.58 0.15 297);
+  --subject-maths: oklch(0.94 0.055 245);
+  --subject-maths-foreground: oklch(0.47 0.14 252);
+  --subject-physics: oklch(0.94 0.055 305);
+  --subject-physics-foreground: oklch(0.48 0.14 300);
+  --subject-chemistry: oklch(0.93 0.06 160);
+  --subject-chemistry-foreground: oklch(0.42 0.12 162);
+  --subject-biology: oklch(0.945 0.055 10);
+  --subject-biology-foreground: oklch(0.48 0.13 15);
+  --subject-english: oklch(0.95 0.065 80);
+  --subject-english-foreground: oklch(0.48 0.12 75);
 }
 
 .dark {
@@ -144,6 +166,17 @@
   --sidebar-accent-foreground: oklch(0.93 0.015 258);
   --sidebar-border: oklch(0.36 0.025 263);
   --sidebar-ring: oklch(0.72 0.13 267);
+  --violet-accent: oklch(0.78 0.13 296);
+  --subject-maths: oklch(0.31 0.055 245);
+  --subject-maths-foreground: oklch(0.82 0.09 245);
+  --subject-physics: oklch(0.31 0.06 300);
+  --subject-physics-foreground: oklch(0.82 0.1 300);
+  --subject-chemistry: oklch(0.3 0.055 160);
+  --subject-chemistry-foreground: oklch(0.8 0.1 160);
+  --subject-biology: oklch(0.31 0.055 10);
+  --subject-biology-foreground: oklch(0.82 0.1 15);
+  --subject-english: oklch(0.32 0.06 80);
+  --subject-english-foreground: oklch(0.84 0.1 80);
 }
 
 @layer base {

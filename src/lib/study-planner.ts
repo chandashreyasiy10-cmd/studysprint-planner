@@ -68,7 +68,7 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
   } else if (!date) {
     errors.date = "Enter a valid calendar date.";
   } else if (draft.date > localDateString(today)) {
-    errors.date = "Study sessions can’t be dated in the future.";
+    errors.date = "Study sessions can't be dated in the future.";
   }
 
   if (!subject) errors.subject = "Enter or choose a subject.";
@@ -200,7 +200,7 @@ export function getStudyStreak(sessions: StudySession[], today: Date) {
     return { days: 0, protected: false, needsSessionToday: true };
   }
 
-  const daysSinceLatest = getDaysUntilDate(todayKey, parseLocalDate(latestDate) ?? today);
+  const daysSinceLatest = getDaysUntilDate(todayKey, parseLocalDate(latestDate) ?? today) ?? Number.POSITIVE_INFINITY;
   if (daysSinceLatest > 2) {
     return { days: 0, protected: false, needsSessionToday: true };
   }
@@ -243,8 +243,12 @@ export function getPeerPace(totalMinutes: number) {
     ...PEER_STUDENTS.map((peer) => ({ ...peer, isUser: false })),
     { name: "You", hours: userHours, isUser: true },
   ].sort((a, b) => b.hours - a.hours || Number(b.isUser) - Number(a.isUser));
+  const rankedLeaderboard = leaderboard.map((entry) => ({
+    ...entry,
+    rank: 1 + leaderboard.filter((other) => other.hours > entry.hours).length,
+  }));
 
-  return { userHours, rank, nextClassmate, hoursToOvertake, leaderboard };
+  return { userHours, rank, nextClassmate, hoursToOvertake, leaderboard: rankedLeaderboard };
 }
 
 export function formatStudyTime(minutes: number): string {

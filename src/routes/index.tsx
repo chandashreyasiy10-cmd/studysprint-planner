@@ -9,13 +9,18 @@ import {
   CircleHelp,
   Clock3,
   Flame,
+  GraduationCap,
+  Moon,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
+  Sun,
   Target,
   Trash2,
   Trophy,
+  Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
@@ -40,12 +45,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  createDefaultExamDate,
   createSampleSessions,
   DEFAULT_WEEKLY_GOAL_HOURS,
+  getDaysUntilDate,
   formatStudyTime,
   getGoalProgress,
   getInactivityAlerts,
+  getPeerPace,
   getSubjectMinutes,
+  getStudyStreak,
   getWeakestSubject,
   localDateString,
   parseLocalDate,
@@ -60,8 +69,11 @@ import {
 
 const SESSION_STORAGE_KEY = "studysprint.sessions.v1";
 const GOAL_STORAGE_KEY = "studysprint.weekly-goal.v1";
+const EXAM_STORAGE_KEY = "studysprint.exam.v1";
+const THEME_STORAGE_KEY = "studysprint.theme.v1";
 const CUSTOM_SUBJECT = "__custom_subject__";
 const ALL_SUBJECTS = "__all_subjects__";
+const DEFAULT_EXAM_NAME = "HS Board Exam";
 
 const emptyDraft = (): SessionDraft => ({
   date: "",
@@ -95,6 +107,13 @@ function StudySprint() {
   const [goalHours, setGoalHours] = useState(DEFAULT_WEEKLY_GOAL_HOURS);
   const [today, setToday] = useState<Date | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [examName, setExamName] = useState(DEFAULT_EXAM_NAME);
+  const [examDate, setExamDate] = useState("");
+  const [examEditing, setExamEditing] = useState(false);
+  const [examNameDraft, setExamNameDraft] = useState(DEFAULT_EXAM_NAME);
+  const [examDateDraft, setExamDateDraft] = useState("");
+  const [examError, setExamError] = useState("");
   const [form, setForm] = useState<SessionDraft>(emptyDraft);
   const [errors, setErrors] = useState<SessionErrors>({});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -113,6 +132,8 @@ function StudySprint() {
     try {
       const savedSessions = window.localStorage.getItem(SESSION_STORAGE_KEY);
       const savedGoal = window.localStorage.getItem(GOAL_STORAGE_KEY);
+      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const restoredExam = readExamSettings(window.localStorage.getItem(EXAM_STORAGE_KEY), currentDate);
       let restoredSessions: StudySession[];
 
       if (savedSessions === null) {
@@ -132,11 +153,20 @@ function StudySprint() {
           ? String(restoredGoal)
           : String(DEFAULT_WEEKLY_GOAL_HOURS),
       );
+      setTheme(savedTheme === "dark" ? "dark" : "light");
+      setExamName(restoredExam.name);
+      setExamNameDraft(restoredExam.name);
+      setExamDate(restoredExam.date);
+      setExamDateDraft(restoredExam.date);
       setForm((previous) => ({ ...previous, date: localDateString(currentDate) }));
     } catch {
       setSessions(createSampleSessions(currentDate));
       setGoalHours(DEFAULT_WEEKLY_GOAL_HOURS);
       setGoalInput(String(DEFAULT_WEEKLY_GOAL_HOURS));
+      setExamName(DEFAULT_EXAM_NAME);
+      setExamNameDraft(DEFAULT_EXAM_NAME);
+      setExamDate(createDefaultExamDate(currentDate));
+      setExamDateDraft(createDefaultExamDate(currentDate));
       setForm((previous) => ({ ...previous, date: localDateString(currentDate) }));
     }
 
@@ -144,14 +174,30 @@ function StudySprint() {
   }, []);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setToday(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     if (!hydrated) return;
     try {
       window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessions));
       window.localStorage.setItem(GOAL_STORAGE_KEY, String(goalHours));
+      window.localStorage.setItem(EXAM_STORAGE_KEY, JSON.stringify({ name: examName, date: examDate }));
     } catch {
       // The planner remains usable for this visit if browser storage is unavailable.
     }
-  }, [goalHours, hydrated, sessions]);
+  }, [examDate, examName, goalHours, hydrated, sessions]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // The selected theme remains active until this page is closed.
+    }
+  }, [hydrated, theme]);
 
   const weekSessions = useMemo(
     () => (today ? sessionsInLastSevenDays(sessions, today) : []),
@@ -162,6 +208,11 @@ function StudySprint() {
   const weakest = getWeakestSubject(sessions);
   const subjectMinutes = getSubjectMinutes(weekSessions);
   const inactivityAlerts = today ? getInactivityAlerts(sessions, today) : [];
+  const streak = today
+    ? getStudyStreak(sessions, today)
+    : { days: 0, protected: false, needsSessionToday: true };
+  const peerPace = getPeerPace(weekMinutes);
+  const daysUntilExam = today && examDate ? getDaysUntilDate(examDate, today) : null;
 
   const historySubjects = useMemo(
     () => [...new Set(sessions.map((session) => session.subject))].sort((a, b) => a.localeCompare(b)),
@@ -245,6 +296,28 @@ function StudySprint() {
     setGoalOpen(false);
   }
 
+  function saveExam() {
+    if (!examNameDraft.trim()) {
+      setExamError("Enter an exam name.");
+      return;
+    }
+    if (!parseLocalDate(examDateDraft)) {
+      setExamError("Choose a valid exam date.");
+      return;
+    }
+    setExamName(examNameDraft.trim());
+    setExamDate(examDateDraft);
+    setExamEditing(false);
+    setExamError("");
+  }
+
+  function startExamEdit() {
+    setExamNameDraft(examName);
+    setExamDateDraft(examDate);
+    setExamError("");
+    setExamEditing(true);
+  }
+
   function clearFilters() {
     setSearch("");
     setSubjectFilter(ALL_SUBJECTS);
@@ -257,13 +330,13 @@ function StudySprint() {
   }
 
   const goalMessage = progress.isMet
-    ? "You’ve reached this week’s study goal. Keep the momentum going!"
-    : `You’re ${formatGoalHours(progress.remainingHours)} hours short of this week’s target.`;
+    ? "You've reached this week's study goal. Keep the momentum going!"
+    : `You're ${formatGoalHours(progress.remainingHours)} hours short of this week's target.`;
 
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border bg-card/80">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-10">
+        <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 sm:flex sm:justify-between sm:px-6 lg:px-10">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <BookOpen className="size-5" aria-hidden="true" />
@@ -275,13 +348,22 @@ function StudySprint() {
               </p>
             </div>
           </div>
-          <div className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex">
-            <CalendarDays className="size-4" aria-hidden="true" />
-            <span>Last 7 days · rolling view</span>
-          </div>
-          <div className="flex items-center gap-2 text-sm font-medium text-primary sm:hidden">
-            <Sparkles className="size-4" aria-hidden="true" />
-            <span>{formatGoalHours(goalHours)}h goal</span>
+          <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
+            <div className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex">
+              <CalendarDays className="size-4" aria-hidden="true" />
+              <span>Last 7 days · rolling view</span>
+            </div>
+            <span className="text-xs font-semibold text-primary sm:hidden">{formatGoalHours(goalHours)}h goal</span>
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-10 shrink-0"
+              aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+              title={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+              onClick={() => setTheme((current) => (current === "light" ? "dark" : "light"))}
+            >
+              {theme === "light" ? <Moon className="size-4" aria-hidden="true" /> : <Sun className="size-4" aria-hidden="true" />}
+            </Button>
           </div>
         </div>
       </header>
@@ -297,7 +379,7 @@ function StudySprint() {
               Your week, in focus.
             </h1>
             <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">
-              Small, steady sessions add up. Here’s how your last seven days are shaping up.
+              Small, steady sessions add up. Here's how your last seven days are shaping up.
             </p>
           </div>
           <Popover
@@ -358,7 +440,7 @@ function StudySprint() {
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
                 <p className="text-sm leading-6 text-foreground">
-                  You haven’t studied <span className="font-semibold">{alert.subject}</span> for{" "}
+                  You haven't studied <span className="font-semibold">{alert.subject}</span> for{" "}
                   <span className="font-semibold">{alert.days} days</span>. Time to revise it!
                 </p>
               </div>
@@ -387,7 +469,7 @@ function StudySprint() {
           </div>
         </section>
 
-        <section aria-label="Weekly summary" className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label="Weekly summary" className="mb-7 grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
           <SummaryCard
             icon={<Clock3 className="size-4" aria-hidden="true" />}
             label="Study time"
@@ -395,17 +477,17 @@ function StudySprint() {
             detail="in the last 7 days"
             tone="primary"
           />
-          <div className="rounded-lg border border-border bg-card p-5 shadow-sm">
+          <div className="rounded-lg border border-border bg-card p-3 shadow-sm sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex size-9 items-center justify-center rounded-lg bg-chart-2/10 text-chart-2">
                 <Target className="size-4" aria-hidden="true" />
               </div>
               <span className="text-sm font-semibold tabular-nums text-foreground">{progress.percent}%</span>
             </div>
-            <p className="mt-4 text-sm font-medium text-muted-foreground">Weekly goal progress</p>
+            <p className="mt-3 text-xs font-medium text-muted-foreground sm:mt-4 sm:text-sm">Weekly goal progress</p>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-xl font-semibold tabular-nums text-foreground">{formatStudyTime(weekMinutes)}</span>
-              <span className="text-sm text-muted-foreground">of {formatGoalHours(goalHours)}h</span>
+              <span className="truncate text-lg font-semibold tabular-nums text-foreground sm:text-xl">{formatStudyTime(weekMinutes)}</span>
+              <span className="shrink-0 text-xs text-muted-foreground sm:text-sm">of {formatGoalHours(goalHours)}h</span>
             </div>
             <div
               className="mt-3 h-2 overflow-hidden rounded-full bg-secondary"
@@ -445,7 +527,7 @@ function StudySprint() {
                 <ArrowUpRight className="size-4" aria-hidden="true" />
               </div>
             </div>
-            <div className="h-[250px] w-full sm:h-[280px]">
+            <div className="h-[270px] min-w-0 w-full sm:h-[280px]">
               {subjectMinutes.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={subjectMinutes} margin={{ top: 8, right: 6, left: -12, bottom: 0 }}>
@@ -454,8 +536,13 @@ function StudySprint() {
                       dataKey="subject"
                       axisLine={false}
                       tickLine={false}
-                      tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-                      tickMargin={12}
+                      tick={{ fill: "var(--color-muted-foreground)", fontSize: 10 }}
+                      tickFormatter={(value: string) => value.length > 9 ? `${value.slice(0, 8)}…` : value}
+                      tickMargin={10}
+                      interval={0}
+                      angle={-25}
+                      textAnchor="end"
+                      height={56}
                     />
                     <YAxis
                       axisLine={false}
@@ -594,7 +681,138 @@ function StudySprint() {
           </section>
         </div>
 
-        <section aria-labelledby="history-heading" className="rounded-lg border border-border bg-card p-5 shadow-sm sm:p-6">
+        <section aria-label="Study momentum widgets" className="mb-8 grid gap-3 lg:grid-cols-3">
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-violet-accent/10 text-violet-accent">
+                  <GraduationCap className="size-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-semibold text-foreground">Exam countdown</h2>
+                  <p className="truncate text-xs text-muted-foreground">{examName}</p>
+                </div>
+              </div>
+              {!examEditing ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-9 shrink-0"
+                  title="Edit exam countdown"
+                  aria-label="Edit exam countdown"
+                  onClick={startExamEdit}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
+            {!examEditing ? (
+              <div className="mt-4 flex items-end justify-between gap-3">
+                <div>
+                  <p className="font-display text-4xl leading-none text-violet-accent">
+                    {daysUntilExam === null ? "—" : Math.max(0, daysUntilExam)}
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-foreground">
+                    {daysUntilExam !== null && daysUntilExam < 0 ? "days since exam" : "days left"}
+                  </p>
+                </div>
+                <p className="pb-1 text-right text-xs text-muted-foreground">
+                  {examDate ? formatSessionDate(examDate) : "Choose an exam date"}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <Input
+                  aria-label="Exam name"
+                  className="min-h-10"
+                  value={examNameDraft}
+                  onChange={(event) => setExamNameDraft(event.target.value)}
+                  placeholder="Exam name"
+                />
+                <DatePicker
+                  id="exam-date"
+                  value={examDateDraft}
+                  onChange={setExamDateDraft}
+                  placeholder="Choose exam date"
+                  ariaLabel="Exam date"
+                />
+                {examError ? <InlineError>{examError}</InlineError> : null}
+                <div className="flex gap-2">
+                  <Button className="min-h-10 flex-1" onClick={saveExam}>Save exam</Button>
+                  <Button variant="outline" className="min-h-10" onClick={() => setExamEditing(false)}>Cancel</Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-chart-3/15 text-chart-3">
+                  <Flame className="size-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">Study streak</h2>
+                  <p className="text-xs text-muted-foreground">Built one session at a time</p>
+                </div>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-accent/10 px-2 py-1 text-[0.68rem] font-semibold text-violet-accent">
+                <ShieldCheck className="size-3.5" aria-hidden="true" />
+                1-Day Freeze Shield
+              </span>
+            </div>
+            <div className="mt-4 flex items-end gap-2">
+              <p className="font-display text-4xl leading-none text-foreground">{streak.days}</p>
+              <p className="pb-0.5 text-sm font-medium text-muted-foreground">
+                {streak.days === 1 ? "study day" : "study days"}
+              </p>
+            </div>
+            <p className="mt-2 text-sm leading-5 text-muted-foreground">
+              {streak.days === 0
+                ? "A fresh streak starts with one session today."
+                : streak.needsSessionToday && streak.protected
+                  ? "Streak protected! Log a session today to keep it going."
+                  : streak.needsSessionToday
+                    ? "Log a session today to keep your streak rolling."
+                    : streak.protected
+                      ? "Your freeze shield covered one missed day. Keep it going today."
+                      : "Today's session is in. Keep showing up tomorrow."}
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex items-start gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Users className="size-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-foreground">Peer study pace</h2>
+                <p className="text-xs text-muted-foreground">Rolling seven-day hours</p>
+              </div>
+            </div>
+            <div className="mt-3 space-y-1.5">
+              {peerPace.leaderboard.map((entry) => (
+                <div
+                  key={entry.name}
+                  className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 ${entry.isUser ? "border-primary/20 bg-primary/5" : "border-transparent bg-muted/50"}`}
+                >
+                  <span className="w-6 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">#{entry.rank}</span>
+                  <span className={`min-w-0 flex-1 truncate text-sm ${entry.isUser ? "font-semibold text-primary" : "text-foreground"}`}>
+                    {entry.name}{entry.isUser ? " · you" : ""}
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{formatGoalHours(entry.hours)}h</span>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-muted-foreground">
+              {peerPace.rank === 1
+                ? "You're leading your study group. Keep setting the pace!"
+                : `You're #${peerPace.rank} in your study group — add ${formatGoalHours(peerPace.hoursToOvertake)}h this week to overtake ${peerPace.nextClassmate?.name ?? "the next spot"}!`}
+            </p>
+          </div>
+        </section>
+
+        <section aria-labelledby="history-heading" className="mb-8">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-primary">Your records</p>
@@ -658,16 +876,18 @@ function StudySprint() {
           </div>
 
           {filteredSessions.length > 0 ? (
-            <ul className="divide-y divide-border" aria-label="Saved study sessions">
+            <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Saved study sessions">
               {filteredSessions.map((session) => (
-                <li key={session.id} className="flex flex-col gap-3 py-4 first:pt-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 items-center gap-3">
+                <li key={session.id} className="relative min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm">
+                  <div className="flex min-w-0 items-center gap-3 pr-20">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
                       <BookOpen className="size-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className="font-semibold text-foreground">{session.subject}</p>
+                        <span className={`inline-flex max-w-full items-center rounded-full px-2 py-0.5 text-xs font-semibold ${subjectBadgeClass(session.subject)}`}>
+                          <span className="truncate">{session.subject}</span>
+                        </span>
                         <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                           {formatStudyTime(session.minutes)}
                         </span>
@@ -681,11 +901,11 @@ function StudySprint() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 self-end sm:self-auto">
+                  <div className="absolute right-2 top-2 flex items-center gap-0.5">
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-10"
+                      className="size-9"
                       title={`Edit ${session.subject} session`}
                       aria-label={`Edit ${session.subject} session`}
                       onClick={() => startEditing(session)}
@@ -695,7 +915,7 @@ function StudySprint() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-10 text-destructive hover:text-destructive"
+                      className="size-9 text-destructive hover:text-destructive"
                       title={`Delete ${session.subject} session`}
                       aria-label={`Delete ${session.subject} session`}
                       onClick={() => setSessions((previous) => previous.filter((entry) => entry.id !== session.id))}
@@ -749,13 +969,13 @@ function SummaryCard({
   }[tone];
 
   return (
-    <div className="rounded-lg border border-border bg-card p-5 shadow-sm">
+    <div className="rounded-lg border border-border bg-card p-3 shadow-sm sm:p-5">
       <div className="flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
         <span className={toneClass}>{icon}</span>
       </div>
-      <p className="mt-4 text-sm font-medium text-muted-foreground">{label}</p>
-      <p className="mt-1 truncate text-xl font-semibold text-foreground" title={value}>{value}</p>
-      <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+      <p className="mt-3 text-xs font-medium text-muted-foreground sm:mt-4 sm:text-sm">{label}</p>
+      <p className="mt-1 truncate text-lg font-semibold text-foreground sm:text-xl" title={value}>{value}</p>
+      <p className="mt-1 truncate text-[0.68rem] text-muted-foreground sm:text-xs">{detail}</p>
     </div>
   );
 }
@@ -837,4 +1057,31 @@ function formatGoalHours(value: number): string {
 function formatSessionDate(value: string): string {
   const date = parseLocalDate(value);
   return date ? format(date, "EEEE, MMM d") : value;
+}
+
+function subjectBadgeClass(subject: string): string {
+  const subjectClasses: Record<string, string> = {
+    Maths: "bg-subject-maths text-subject-maths-foreground",
+    Physics: "bg-subject-physics text-subject-physics-foreground",
+    Chemistry: "bg-subject-chemistry text-subject-chemistry-foreground",
+    Biology: "bg-subject-biology text-subject-biology-foreground",
+    English: "bg-subject-english text-subject-english-foreground",
+  };
+  return subjectClasses[subject] ?? "bg-secondary text-secondary-foreground";
+}
+
+function readExamSettings(value: string | null, today: Date): { name: string; date: string } {
+  const fallback = { name: DEFAULT_EXAM_NAME, date: createDefaultExamDate(today) };
+  if (!value) return fallback;
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const exam = parsed as { name?: unknown; date?: unknown };
+    if (typeof exam.name !== "string" || !exam.name.trim() || typeof exam.date !== "string") return fallback;
+    if (!parseLocalDate(exam.date)) return fallback;
+    return { name: exam.name.trim(), date: exam.date };
+  } catch {
+    return fallback;
+  }
 }
