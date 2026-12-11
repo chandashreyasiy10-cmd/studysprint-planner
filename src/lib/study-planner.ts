@@ -1,4 +1,5 @@
 export const DEFAULT_WEEKLY_GOAL_HOURS = 10;
+export const DEFAULT_SYLLABUS_CHAPTERS = 12;
 
 export const STANDARD_SUBJECTS = [
   "Maths",
@@ -20,6 +21,7 @@ export type StudySession = {
   id: string;
   date: string;
   subject: string;
+  topic: string;
   minutes: number;
   confidence: number;
 };
@@ -27,11 +29,14 @@ export type StudySession = {
 export type SessionDraft = {
   date: string;
   subject: string;
+  topic: string;
   minutes: string;
   confidence: number;
 };
 
 export type SessionErrors = Partial<Record<keyof SessionDraft, string>>;
+export type SyllabusProgress = { completed: number; total: number };
+export type SyllabusProgressMap = Record<string, SyllabusProgress>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -61,6 +66,7 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
   const errors: SessionErrors = {};
   const date = parseLocalDate(draft.date);
   const subject = draft.subject.trim();
+  const topic = draft.topic.trim();
   const minutes = Number(draft.minutes);
 
   if (!draft.date.trim()) {
@@ -72,6 +78,7 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
   }
 
   if (!subject) errors.subject = "Enter or choose a subject.";
+  if (!topic) errors.topic = "Enter the topic you studied.";
 
   if (!draft.minutes.trim()) {
     errors.minutes = "Enter the minutes you studied.";
@@ -88,11 +95,11 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
 
 export function createSampleSessions(today: Date): StudySession[] {
   const samples = [
-    { subject: "Maths", minutes: 65, confidence: 4, daysAgo: 0 },
-    { subject: "Physics", minutes: 45, confidence: 3, daysAgo: 1 },
-    { subject: "Chemistry", minutes: 50, confidence: 3, daysAgo: 3 },
-    { subject: "Biology", minutes: 60, confidence: 5, daysAgo: 5 },
-    { subject: "English", minutes: 40, confidence: 4, daysAgo: 6 },
+    { subject: "Maths", topic: "Algebra", minutes: 65, confidence: 4, daysAgo: 0 },
+    { subject: "Physics", topic: "Optics", minutes: 45, confidence: 3, daysAgo: 1 },
+    { subject: "Chemistry", topic: "Chemical bonding", minutes: 50, confidence: 3, daysAgo: 3 },
+    { subject: "Biology", topic: "Cell structure", minutes: 60, confidence: 5, daysAgo: 5 },
+    { subject: "English", topic: "Argument essay", minutes: 40, confidence: 4, daysAgo: 6 },
   ];
 
   return samples.map((sample, index) => {
@@ -101,10 +108,121 @@ export function createSampleSessions(today: Date): StudySession[] {
       id: `sample-${index + 1}`,
       date: localDateString(date),
       subject: sample.subject,
+      topic: sample.topic,
       minutes: sample.minutes,
       confidence: sample.confidence,
     };
   });
+}
+
+export function restoreStoredSessions(value: string | null, today: Date): StudySession[] {
+  if (value === null) return createSampleSessions(today);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return createSampleSessions(today);
+  }
+  if (!Array.isArray(parsed)) return createSampleSessions(today);
+
+  return parsed.flatMap((item): StudySession[] => {
+    if (!item || typeof item !== "object") return [];
+    const candidate = item as Partial<StudySession>;
+    const topic = typeof candidate.topic === "string" && candidate.topic.trim()
+      ? candidate.topic.trim()
+      : "General study";
+    const restored = { ...candidate, topic };
+    if (
+      typeof restored.id !== "string" ||
+      typeof restored.date !== "string" ||
+      !parseLocalDate(restored.date) ||
+      typeof restored.subject !== "string" ||
+      !restored.subject.trim() ||
+      !Number.isInteger(restored.minutes) ||
+      Number(restored.minutes) <= 0 ||
+      !Number.isInteger(restored.confidence) ||
+      Number(restored.confidence) < 1 ||
+      Number(restored.confidence) > 5
+    ) {
+      return [];
+    }
+    return [{
+      id: restored.id,
+      date: restored.date,
+      subject: restored.subject.trim(),
+      topic,
+      minutes: Number(restored.minutes),
+      confidence: Number(restored.confidence),
+    }];
+  });
+}
+
+export function matchesSessionSearch(session: StudySession, query: string): boolean {
+  const normalized = query.trim().toLocaleLowerCase();
+  if (!normalized) return true;
+  return `${session.subject} ${session.topic}`.toLocaleLowerCase().includes(normalized);
+}
+
+export function createDefaultSyllabusProgress(subjects: string[]): SyllabusProgressMap {
+  return Object.fromEntries(
+    [...new Set(subjects)].map((subject) => [subject, { completed: 0, total: DEFAULT_SYLLABUS_CHAPTERS }]),
+  );
+}
+
+export function restoreSyllabusProgress(
+  value: string | null,
+  subjects: string[],
+): SyllabusProgressMap {
+  const progress = createDefaultSyllabusProgress(subjects);
+  if (!value) return progress;
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object") return progress;
+    const stored = parsed as Record<string, unknown>;
+    for (const subject of Object.keys(stored)) {
+      const entry = stored[subject];
+      if (!entry || typeof entry !== "object") continue;
+      const counts = entry as Partial<SyllabusProgress>;
+      const total = Number.isInteger(counts.total) && Number(counts.total) > 0
+        ? Number(counts.total)
+        : DEFAULT_SYLLABUS_CHAPTERS;
+      const completed = Number.isInteger(counts.completed) && Number(counts.completed) >= 0
+        ? Math.min(Number(counts.completed), total)
+        : 0;
+      progress[subject] = { completed, total };
+    }
+    return progress;
+  } catch {
+    return progress;
+  }
+}
+
+export function adjustSyllabusCount(
+  progress: SyllabusProgressMap,
+  subject: string,
+  field: "completed" | "total",
+  delta: number,
+): SyllabusProgressMap {
+  const current = progress[subject] ?? { completed: 0, total: DEFAULT_SYLLABUS_CHAPTERS };
+  if (field === "total") {
+    const total = Math.max(1, current.total + Math.trunc(delta));
+    return { ...progress, [subject]: { completed: Math.min(current.completed, total), total } };
+  }
+  const completed = Math.min(current.total, Math.max(0, current.completed + Math.trunc(delta)));
+  return { ...progress, [subject]: { ...current, completed } };
+}
+
+export function setSyllabusTotal(
+  progress: SyllabusProgressMap,
+  subject: string,
+  totalValue: number,
+): SyllabusProgressMap {
+  if (!Number.isFinite(totalValue)) return progress;
+  const current = progress[subject] ?? { completed: 0, total: DEFAULT_SYLLABUS_CHAPTERS };
+  const total = Math.max(1, Math.floor(totalValue));
+  return { ...progress, [subject]: { completed: Math.min(current.completed, total), total } };
 }
 
 export function sessionsInLastSevenDays(sessions: StudySession[], today: Date): StudySession[] {
