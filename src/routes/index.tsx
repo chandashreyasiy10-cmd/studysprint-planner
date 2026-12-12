@@ -10,6 +10,7 @@ import {
   Clock3,
   Flame,
   GraduationCap,
+  Minus,
   Moon,
   Pencil,
   Plus,
@@ -52,15 +53,21 @@ import {
   formatStudyTime,
   getGoalProgress,
   getInactivityAlerts,
+  matchesSessionSearch,
   getPeerPace,
   getSubjectMinutes,
   getStudyStreak,
   getWeakestSubject,
   localDateString,
   parseLocalDate,
+  restoreStoredSessions,
+  restoreSyllabusProgress,
+  adjustSyllabusCount,
   sessionsInLastSevenDays,
+  setSyllabusTotal,
   sortSessionsNewestFirst,
   STANDARD_SUBJECTS,
+  type SyllabusProgressMap,
   validateSessionDraft,
   type SessionDraft,
   type SessionErrors,
@@ -71,6 +78,7 @@ const SESSION_STORAGE_KEY = "studysprint.sessions.v1";
 const GOAL_STORAGE_KEY = "studysprint.weekly-goal.v1";
 const EXAM_STORAGE_KEY = "studysprint.exam.v1";
 const THEME_STORAGE_KEY = "studysprint.theme.v1";
+const SYLLABUS_STORAGE_KEY = "studysprint.syllabus.v1";
 const CUSTOM_SUBJECT = "__custom_subject__";
 const ALL_SUBJECTS = "__all_subjects__";
 const DEFAULT_EXAM_NAME = "HS Board Exam";
@@ -78,6 +86,7 @@ const DEFAULT_EXAM_NAME = "HS Board Exam";
 const emptyDraft = (): SessionDraft => ({
   date: "",
   subject: "",
+  topic: "",
   minutes: "",
   confidence: 3,
 });
@@ -104,6 +113,7 @@ export const Route = createFileRoute("/")({
 
 function StudySprint() {
   const [sessions, setSessions] = useState<StudySession[]>([]);
+  const [syllabus, setSyllabus] = useState<SyllabusProgressMap>({});
   const [goalHours, setGoalHours] = useState(DEFAULT_WEEKLY_GOAL_HOURS);
   const [today, setToday] = useState<Date | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -134,19 +144,16 @@ function StudySprint() {
       const savedGoal = window.localStorage.getItem(GOAL_STORAGE_KEY);
       const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
       const restoredExam = readExamSettings(window.localStorage.getItem(EXAM_STORAGE_KEY), currentDate);
-      let restoredSessions: StudySession[];
-
-      if (savedSessions === null) {
-        restoredSessions = createSampleSessions(currentDate);
-      } else {
-        const parsed: unknown = JSON.parse(savedSessions);
-        restoredSessions = Array.isArray(parsed)
-          ? parsed.filter(isStudySession)
-          : createSampleSessions(currentDate);
-      }
+      const restoredSessions = restoreStoredSessions(savedSessions, currentDate);
+      const savedSyllabus = window.localStorage.getItem(SYLLABUS_STORAGE_KEY);
+      const restoredSyllabus = restoreSyllabusProgress(
+        savedSyllabus,
+        [...STANDARD_SUBJECTS, ...restoredSessions.map((session) => session.subject)],
+      );
 
       const restoredGoal = Number(savedGoal);
       setSessions(restoredSessions);
+      setSyllabus(restoredSyllabus);
       setGoalHours(Number.isFinite(restoredGoal) && restoredGoal > 0 ? restoredGoal : DEFAULT_WEEKLY_GOAL_HOURS);
       setGoalInput(
         Number.isFinite(restoredGoal) && restoredGoal > 0
@@ -160,7 +167,9 @@ function StudySprint() {
       setExamDateDraft(restoredExam.date);
       setForm((previous) => ({ ...previous, date: localDateString(currentDate) }));
     } catch {
-      setSessions(createSampleSessions(currentDate));
+      const samples = createSampleSessions(currentDate);
+      setSessions(samples);
+      setSyllabus(restoreSyllabusProgress(null, [...STANDARD_SUBJECTS, ...samples.map((session) => session.subject)]));
       setGoalHours(DEFAULT_WEEKLY_GOAL_HOURS);
       setGoalInput(String(DEFAULT_WEEKLY_GOAL_HOURS));
       setExamName(DEFAULT_EXAM_NAME);
@@ -184,10 +193,11 @@ function StudySprint() {
       window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessions));
       window.localStorage.setItem(GOAL_STORAGE_KEY, String(goalHours));
       window.localStorage.setItem(EXAM_STORAGE_KEY, JSON.stringify({ name: examName, date: examDate }));
+      window.localStorage.setItem(SYLLABUS_STORAGE_KEY, JSON.stringify(syllabus));
     } catch {
       // The planner remains usable for this visit if browser storage is unavailable.
     }
-  }, [examDate, examName, goalHours, hydrated, sessions]);
+  }, [examDate, examName, goalHours, hydrated, sessions, syllabus]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -215,13 +225,17 @@ function StudySprint() {
   const daysUntilExam = today && examDate ? getDaysUntilDate(examDate, today) : null;
 
   const historySubjects = useMemo(
-    () => [...new Set(sessions.map((session) => session.subject))].sort((a, b) => a.localeCompare(b)),
+    () => [...new Set([...STANDARD_SUBJECTS, ...sessions.map((session) => session.subject)])].sort((a, b) => a.localeCompare(b)),
+    [sessions],
+  );
+  const syllabusSubjects = useMemo(
+    () => [...new Set([...STANDARD_SUBJECTS, ...sessions.map((session) => session.subject)])].sort((a, b) => a.localeCompare(b)),
     [sessions],
   );
   const filteredSessions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return sortSessionsNewestFirst(sessions).filter((session) => {
-      const matchesSearch = !query || session.subject.toLocaleLowerCase().includes(query);
+      const matchesSearch = matchesSessionSearch(session, query);
       const matchesSubject = subjectFilter === ALL_SUBJECTS || session.subject === subjectFilter;
       const matchesFrom = !fromDate || session.date >= fromDate;
       const matchesTo = !toDate || session.date <= toDate;
@@ -250,6 +264,7 @@ function StudySprint() {
       id: editingId ?? globalThis.crypto.randomUUID(),
       date: form.date,
       subject: form.subject.trim(),
+      topic: form.topic.trim(),
       minutes: Number(form.minutes),
       confidence: form.confidence,
     };
@@ -261,6 +276,10 @@ function StudySprint() {
           : [...previous, entry],
       ),
     );
+    setSyllabus((previous) => ({
+      ...previous,
+      [entry.subject]: previous[entry.subject] ?? { completed: 0, total: 12 },
+    }));
     setEditingId(null);
     setForm({ ...emptyDraft(), date: localDateString(new Date()) });
     setErrors({});
@@ -271,6 +290,7 @@ function StudySprint() {
     setForm({
       date: session.date,
       subject: session.subject,
+      topic: session.topic,
       minutes: String(session.minutes),
       confidence: session.confidence,
     });
@@ -368,7 +388,21 @@ function StudySprint() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-4 pb-12 pt-7 sm:px-6 sm:pt-9 lg:px-10 lg:pt-10">
+      <nav aria-label="Quick jump" className="sticky top-0 z-30 border-b border-border bg-background/95 shadow-sm backdrop-blur">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 py-1.5 sm:justify-end sm:px-6 lg:px-10">
+          <Button asChild variant="ghost" size="sm" className="min-h-10 flex-1 gap-1.5 px-2 text-xs sm:flex-none sm:px-3 sm:text-sm">
+            <a href="#overview"><BookOpen className="size-4" aria-hidden="true" />Overview</a>
+          </Button>
+          <Button asChild variant="ghost" size="sm" className="min-h-10 flex-1 gap-1.5 px-2 text-xs sm:flex-none sm:px-3 sm:text-sm">
+            <a href="#quick-log"><Plus className="size-4" aria-hidden="true" />Quick Log</a>
+          </Button>
+          <Button asChild variant="ghost" size="sm" className="min-h-10 flex-1 gap-1.5 px-2 text-xs sm:flex-none sm:px-3 sm:text-sm">
+            <a href="#history"><CalendarDays className="size-4" aria-hidden="true" />History</a>
+          </Button>
+        </div>
+      </nav>
+
+      <main id="overview" className="mx-auto max-w-[1440px] scroll-mt-24 px-4 pb-12 pt-7 sm:px-6 sm:pt-9 lg:px-10 lg:pt-10">
         <section className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-primary">
@@ -516,8 +550,8 @@ function StudySprint() {
           />
         </section>
 
-        <div className="mb-8 grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.95fr)]">
-          <section aria-labelledby="chart-heading" className="min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm sm:p-6">
+        <div className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.95fr)]">
+          <section aria-labelledby="chart-heading" className="order-3 min-w-0 rounded-lg border border-border bg-card p-5 shadow-sm lg:order-none lg:col-start-1 lg:row-start-1 sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
                 <h2 id="chart-heading" className="text-base font-semibold text-foreground">Study time by subject</h2>
@@ -530,7 +564,7 @@ function StudySprint() {
             <div className="h-[270px] min-w-0 w-full sm:h-[280px]">
               {subjectMinutes.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={subjectMinutes} margin={{ top: 8, right: 6, left: -12, bottom: 0 }}>
+                  <BarChart data={subjectMinutes} margin={{ top: 8, right: 6, left: 12, bottom: 0 }}>
                     <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 5" vertical={false} />
                     <XAxis
                       dataKey="subject"
@@ -549,7 +583,7 @@ function StudySprint() {
                       tickLine={false}
                       tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
                       tickFormatter={(value: number) => formatStudyTime(value)}
-                      width={48}
+                      width={68}
                     />
                     <Tooltip
                       cursor={{ fill: "var(--color-muted)", opacity: 0.45 }}
@@ -574,7 +608,7 @@ function StudySprint() {
             </div>
           </section>
 
-          <section aria-labelledby="session-form-heading" className="rounded-lg border border-border bg-card p-5 shadow-sm sm:p-6">
+          <section id="quick-log" aria-labelledby="session-form-heading" className="order-1 scroll-mt-24 rounded-lg border border-border bg-card p-5 shadow-sm lg:order-none lg:col-start-2 lg:row-start-1 sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
                 <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-primary">
@@ -634,6 +668,21 @@ function StudySprint() {
               </div>
 
               <div className="space-y-1.5">
+                <label className="text-sm font-medium text-foreground" htmlFor="study-topic">Topic</label>
+                <Input
+                  id="study-topic"
+                  className="min-h-11"
+                  placeholder="e.g. Algebra, Optics"
+                  value={form.topic}
+                  onChange={(event) => updateForm({ topic: event.target.value })}
+                  aria-invalid={Boolean(errors.topic)}
+                  aria-describedby={errors.topic ? "topic-error" : undefined}
+                  required
+                />
+                {errors.topic ? <InlineError id="topic-error">{errors.topic}</InlineError> : null}
+              </div>
+
+              <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground" htmlFor="study-minutes">Minutes studied</label>
                 <Input
                   id="study-minutes"
@@ -679,10 +728,140 @@ function StudySprint() {
               </Button>
             </form>
           </section>
+        <section id="history" aria-labelledby="history-heading" className="order-2 scroll-mt-24 lg:order-none lg:col-span-2 lg:row-start-2">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-primary">Your records</p>
+              <h2 id="history-heading" className="text-lg font-semibold text-foreground">Study history</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {filteredSessions.length} {filteredSessions.length === 1 ? "session" : "sessions"} shown
+              </p>
+            </div>
+            {sessions.length === 0 ? (
+              <Button variant="outline" className="min-h-10 gap-2" onClick={loadSamples}>
+                <Sparkles className="size-4" aria-hidden="true" />
+                Load sample data
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1.5fr)_minmax(170px,1fr)_minmax(170px,1fr)_minmax(170px,1fr)_auto]">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                aria-label="Search by subject or topic"
+                className="min-h-11 pl-9"
+                placeholder="Search subjects or topics…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+            <Select value={subjectFilter} onValueChange={setSubjectFilter}>
+              <SelectTrigger aria-label="Filter by subject" className="min-h-11">
+                <SelectValue placeholder="All subjects" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_SUBJECTS}>All subjects</SelectItem>
+                {historySubjects.map((subject) => (
+                  <SelectItem key={subject} value={subject}>{subject}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <DatePicker
+              id="history-from-date"
+              value={fromDate}
+              onChange={setFromDate}
+              placeholder="From date"
+              ariaLabel="Filter from date"
+            />
+            <DatePicker
+              id="history-to-date"
+              value={toDate}
+              onChange={setToDate}
+              placeholder="To date"
+              ariaLabel="Filter to date"
+            />
+            <Button
+              variant="outline"
+              className="min-h-11 sm:col-span-2 xl:col-span-1"
+              onClick={clearFilters}
+              disabled={!search && subjectFilter === ALL_SUBJECTS && !fromDate && !toDate}
+            >
+              Clear filters
+            </Button>
+          </div>
+
+          {filteredSessions.length > 0 ? (
+            <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Saved study sessions">
+              {filteredSessions.map((session) => (
+                <li key={session.id} className="relative min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm">
+                  <div className="flex min-w-0 items-center gap-3 pr-20">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+                      <BookOpen className="size-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className={`inline-flex max-w-full items-center rounded-full px-2 py-0.5 text-xs font-semibold ${subjectBadgeClass(session.subject)}`}>
+                        <span className="truncate">{session.subject}</span>
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                          {formatStudyTime(session.minutes)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>{formatSessionDate(session.date)}</span>
+                        <span className="max-w-full truncate">Topic: {session.topic}</span>
+                        <span className="flex items-center gap-1" aria-label={`${session.confidence} out of 5 confidence`}>
+                          <span className="text-chart-3" aria-hidden="true">★</span>
+                          Confidence {session.confidence}/5
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="absolute right-2 top-2 flex items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-9"
+                      title={`Edit ${session.subject} session`}
+                      aria-label={`Edit ${session.subject} session`}
+                      onClick={() => startEditing(session)}
+                    >
+                      <Pencil className="size-4" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-9 text-destructive hover:text-destructive"
+                      title={`Delete ${session.subject} session`}
+                      aria-label={`Delete ${session.subject} session`}
+                      onClick={() => setSessions((previous) => previous.filter((entry) => entry.id !== session.id))}
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : sessions.length > 0 ? (
+            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+              <Search className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="mt-3 font-medium text-foreground">No sessions match those filters</p>
+              <p className="mt-1 text-sm text-muted-foreground">Try a different subject or date range.</p>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+              <BookOpen className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+              <p className="mt-3 font-medium text-foreground">No study sessions saved</p>
+              <p className="mt-1 text-sm text-muted-foreground">Add a session or bring back the sample entries.</p>
+            </div>
+          )}
+        </section>
+
         </div>
 
-        <section aria-label="Study momentum widgets" className="mb-8 grid gap-3 lg:grid-cols-3">
-          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+        <section aria-label="Study momentum widgets" className="mb-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5 lg:col-span-1">
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-violet-accent/10 text-violet-accent">
@@ -745,7 +924,7 @@ function StudySprint() {
             )}
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5 lg:col-span-1">
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-chart-3/15 text-chart-3">
@@ -780,7 +959,7 @@ function StudySprint() {
             </p>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+          <div className="col-span-2 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-start gap-2.5">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                 <Users className="size-4" aria-hidden="true" />
@@ -810,135 +989,93 @@ function StudySprint() {
                 : `You're #${peerPace.rank} in your study group — add ${formatGoalHours(peerPace.hoursToOvertake)}h this week to overtake ${peerPace.nextClassmate?.name ?? "the next spot"}!`}
             </p>
           </div>
-        </section>
 
-        <section aria-labelledby="history-heading" className="mb-8">
-          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-primary">Your records</p>
-              <h2 id="history-heading" className="text-lg font-semibold text-foreground">Study history</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {filteredSessions.length} {filteredSessions.length === 1 ? "session" : "sessions"} shown
-              </p>
+          <div className="col-span-2 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-chart-2/10 text-chart-2">
+                  <BookOpen className="size-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-semibold text-foreground">Syllabus progress</h2>
+                  <p className="text-xs text-muted-foreground">Chapter check-in by subject</p>
+                </div>
+              </div>
             </div>
-            {sessions.length === 0 ? (
-              <Button variant="outline" className="min-h-10 gap-2" onClick={loadSamples}>
-                <Sparkles className="size-4" aria-hidden="true" />
-                Load sample data
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1.5fr)_minmax(170px,1fr)_minmax(170px,1fr)_minmax(170px,1fr)_auto]">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <Input
-                aria-label="Search by subject"
-                className="min-h-11 pl-9"
-                placeholder="Search subjects…"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </div>
-            <Select value={subjectFilter} onValueChange={setSubjectFilter}>
-              <SelectTrigger aria-label="Filter by subject" className="min-h-11">
-                <SelectValue placeholder="All subjects" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_SUBJECTS}>All subjects</SelectItem>
-                {historySubjects.map((subject) => (
-                  <SelectItem key={subject} value={subject}>{subject}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <DatePicker
-              id="history-from-date"
-              value={fromDate}
-              onChange={setFromDate}
-              placeholder="From date"
-              ariaLabel="Filter from date"
-            />
-            <DatePicker
-              id="history-to-date"
-              value={toDate}
-              onChange={setToDate}
-              placeholder="To date"
-              ariaLabel="Filter to date"
-            />
-            <Button
-              variant="outline"
-              className="min-h-11 sm:col-span-2 xl:col-span-1"
-              onClick={clearFilters}
-              disabled={!search && subjectFilter === ALL_SUBJECTS && !fromDate && !toDate}
-            >
-              Clear filters
-            </Button>
-          </div>
-
-          {filteredSessions.length > 0 ? (
-            <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Saved study sessions">
-              {filteredSessions.map((session) => (
-                <li key={session.id} className="relative min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm">
-                  <div className="flex min-w-0 items-center gap-3 pr-20">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-                      <BookOpen className="size-4" aria-hidden="true" />
+            <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              {syllabusSubjects.map((subject) => {
+                const counts = syllabus[subject] ?? { completed: 0, total: 12 };
+                const percent = Math.round((counts.completed / counts.total) * 100);
+                return (
+                  <div key={subject} className="min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`inline-flex max-w-[52%] items-center truncate rounded-full px-2 py-0.5 text-xs font-semibold ${subjectBadgeClass(subject)}`}>
+                        {subject}
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                        {counts.completed} / {counts.total} chapters
+                      </span>
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className={`inline-flex max-w-full items-center rounded-full px-2 py-0.5 text-xs font-semibold ${subjectBadgeClass(session.subject)}`}>
-                          <span className="truncate">{session.subject}</span>
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {formatStudyTime(session.minutes)}
-                        </span>
+                    <div
+                      className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary"
+                      role="progressbar"
+                      aria-label={`${subject} syllabus progress`}
+                      aria-valuenow={percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div className="h-full rounded-full bg-chart-2 transition-[width]" style={{ width: `${percent}%` }} />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="size-7"
+                          aria-label={`Decrease ${subject} completed chapters`}
+                          onClick={() => setSyllabus((previous) => adjustSyllabusCount(previous, subject, "completed", -1))}
+                        >
+                          <Minus className="size-3" aria-hidden="true" />
+                        </Button>
+                        <span className="min-w-20 text-center text-xs text-muted-foreground">completed</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="size-7"
+                          aria-label={`Increase ${subject} completed chapters`}
+                          onClick={() => setSyllabus((previous) => adjustSyllabusCount(previous, subject, "completed", 1))}
+                        >
+                          <Plus className="size-3" aria-hidden="true" />
+                        </Button>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span>{formatSessionDate(session.date)}</span>
-                        <span className="flex items-center gap-1" aria-label={`${session.confidence} out of 5 confidence`}>
-                          <span className="text-chart-3" aria-hidden="true">★</span>
-                          Confidence {session.confidence}/5
-                        </span>
-                      </div>
+                      <label className="flex items-center gap-1 text-[0.68rem] text-muted-foreground">
+                        Total
+                        <Input
+                          key={`${subject}-${counts.total}`}
+                          aria-label={`${subject} total chapters`}
+                          className="h-7 w-14 px-1.5 text-center text-xs"
+                          type="number"
+                          min="1"
+                          step="1"
+                          defaultValue={counts.total}
+                          onBlur={(event) => {
+                            const total = Number(event.currentTarget.value);
+                            if (Number.isInteger(total) && total > 0) {
+                              setSyllabus((previous) => setSyllabusTotal(previous, subject, total));
+                            } else {
+                              event.currentTarget.value = String(counts.total);
+                            }
+                          }}
+                        />
+                      </label>
                     </div>
                   </div>
-                  <div className="absolute right-2 top-2 flex items-center gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-9"
-                      title={`Edit ${session.subject} session`}
-                      aria-label={`Edit ${session.subject} session`}
-                      onClick={() => startEditing(session)}
-                    >
-                      <Pencil className="size-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-9 text-destructive hover:text-destructive"
-                      title={`Delete ${session.subject} session`}
-                      aria-label={`Delete ${session.subject} session`}
-                      onClick={() => setSessions((previous) => previous.filter((entry) => entry.id !== session.id))}
-                    >
-                      <Trash2 className="size-4" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : sessions.length > 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
-              <Search className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-              <p className="mt-3 font-medium text-foreground">No sessions match those filters</p>
-              <p className="mt-1 text-sm text-muted-foreground">Try a different subject or date range.</p>
+                );
+              })}
             </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
-              <BookOpen className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-              <p className="mt-3 font-medium text-foreground">No study sessions saved</p>
-              <p className="mt-1 text-sm text-muted-foreground">Add a session or bring back the sample entries.</p>
-            </div>
-          )}
+          </div>
         </section>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
