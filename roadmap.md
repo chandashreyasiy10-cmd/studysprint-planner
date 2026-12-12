@@ -1,9 +1,8 @@
 # StudySprint task roadmap
 
 - [ ] Complete and verify the original six study-planning workflows, local persistence, and validation.
-- [ ] Preserve the current light/dark mode, exam countdown, study streak, and peer pace while adding the requested updates.
-- [ ] Add a required topic field throughout session entry, saved records, editing, search, validation, and localStorage.
-- [ ] Add editable per-subject syllabus chapter counts with persistent progress and compact controls.
-- [ ] Add a sticky mobile quick-jump bar and place History directly after Quick Log.
-- [ ] Keep Exam Countdown and Study Streak side-by-side, and widen the chart's left axis margin for narrow phones.
+- [ ] Refresh the dashboard with a light/dark switch, compact mobile summary grid, subject colors, compact history cards, and a mobile-safe chart.
+- [ ] Add a persistent, editable 90-day exam countdown.
+- [ ] Add a date-based study streak with a one-day freeze shield and supportive states.
+- [ ] Add the rolling-week peer pace comparison and overtake guidance.
 - [ ] Verify desktop/mobile rendering, persistence across refresh, and the core study workflows.

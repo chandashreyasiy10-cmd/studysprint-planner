@@ -2,18 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_WEEKLY_GOAL_HOURS,
-  adjustSyllabusCount,
   createDefaultExamDate,
-  createDefaultSyllabusProgress,
   createSampleSessions,
   getDaysUntilDate,
   getGoalProgress,
   getInactivityAlerts,
   getPeerPace,
   getStudyStreak,
-  matchesSessionSearch,
-  restoreStoredSessions,
-  setSyllabusTotal,
   getWeakestSubject,
   sessionsInLastSevenDays,
   validateSessionDraft,
@@ -23,7 +18,7 @@ import {
 const today = new Date(2026, 11, 7);
 
 function session(id: string, date: string, subject: string, confidence = 3): StudySession {
-  return { id, date, subject, topic: "Core concepts", minutes: 30, confidence };
+  return { id, date, subject, minutes: 30, confidence };
 }
 
 describe("study planner rules", () => {
@@ -55,36 +50,17 @@ describe("study planner rules", () => {
 
   it("rejects blank fields, zero or negative minutes, impossible dates, and future dates", () => {
     const blankErrors = validateSessionDraft(
-      { date: "", subject: "  ", topic: "  ", minutes: "", confidence: 0 },
+      { date: "", subject: "  ", minutes: "", confidence: 0 },
       today,
     );
     expect(blankErrors.date).toBeTruthy();
     expect(blankErrors.subject).toBeTruthy();
-    expect(blankErrors.topic).toBeTruthy();
     expect(blankErrors.minutes).toBeTruthy();
     expect(blankErrors.confidence).toBeTruthy();
-    expect(validateSessionDraft({ date: "2026-12-07", subject: "Maths", topic: "Algebra", minutes: "0", confidence: 3 }, today).minutes).toBeTruthy();
-    expect(validateSessionDraft({ date: "2026-12-07", subject: "Maths", topic: "Algebra", minutes: "-5", confidence: 3 }, today).minutes).toBeTruthy();
-    expect(validateSessionDraft({ date: "2026-02-31", subject: "Maths", topic: "Algebra", minutes: "30", confidence: 3 }, today).date).toBeTruthy();
-    expect(validateSessionDraft({ date: "2026-12-08", subject: "Maths", topic: "Algebra", minutes: "30", confidence: 3 }, today).date).toBeTruthy();
-  });
-
-  it("requires a topic and makes topics searchable with subjects", () => {
-    const errors = validateSessionDraft(
-      { date: "2026-12-07", subject: "Maths", topic: "", minutes: "30", confidence: 3 },
-      today,
-    );
-    expect(errors.topic).toBe("Enter the topic you studied.");
-    const logged = session("optics", "2026-12-07", "Physics");
-    expect(matchesSessionSearch(logged, "core concepts")).toBe(true);
-    expect(matchesSessionSearch(logged, "PHYSICS")).toBe(true);
-  });
-
-  it("restores older saved sessions with a neutral topic", () => {
-    const legacy = JSON.stringify([
-      { id: "old", date: "2026-12-07", subject: "Maths", minutes: 30, confidence: 4 },
-    ]);
-    expect(restoreStoredSessions(legacy, today).at(0)?.topic).toBe("General study");
+    expect(validateSessionDraft({ date: "2026-12-07", subject: "Maths", minutes: "0", confidence: 3 }, today).minutes).toBeTruthy();
+    expect(validateSessionDraft({ date: "2026-12-07", subject: "Maths", minutes: "-5", confidence: 3 }, today).minutes).toBeTruthy();
+    expect(validateSessionDraft({ date: "2026-02-31", subject: "Maths", minutes: "30", confidence: 3 }, today).date).toBeTruthy();
+    expect(validateSessionDraft({ date: "2026-12-08", subject: "Maths", minutes: "30", confidence: 3 }, today).date).toBeTruthy();
   });
 
   it("identifies the subject with the lowest average confidence", () => {
@@ -131,18 +107,5 @@ describe("study planner rules", () => {
     expect(pace.nextClassmate?.name).toBe("Diya");
     expect(pace.hoursToOvertake).toBe(3.1);
     expect(pace.leaderboard.map((entry) => entry.name)).toEqual(["Aarav", "Diya", "You", "Kabir"]);
-  });
-
-  it("keeps syllabus counts within their chapter totals and starts subjects at 0 of 12", () => {
-    let syllabus = createDefaultSyllabusProgress(["Maths"]);
-    expect(syllabus["Maths"]).toEqual({ completed: 0, total: 12 });
-    syllabus = adjustSyllabusCount(syllabus, "Maths", "completed", 1);
-    expect(syllabus["Maths"]).toEqual({ completed: 1, total: 12 });
-    syllabus = setSyllabusTotal(syllabus, "Maths", 1);
-    expect(syllabus["Maths"]).toEqual({ completed: 1, total: 1 });
-    syllabus = adjustSyllabusCount(syllabus, "Maths", "completed", 1);
-    expect(syllabus["Maths"]).toEqual({ completed: 1, total: 1 });
-    syllabus = adjustSyllabusCount(syllabus, "Maths", "total", -5);
-    expect(syllabus["Maths"]).toEqual({ completed: 1, total: 1 });
   });
 });
