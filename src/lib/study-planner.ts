@@ -20,6 +20,7 @@ export type StudySession = {
   id: string;
   date: string;
   subject: string;
+  topic?: string;
   minutes: number;
   confidence: number;
 };
@@ -27,6 +28,7 @@ export type StudySession = {
 export type SessionDraft = {
   date: string;
   subject: string;
+  topic: string;
   minutes: string;
   confidence: number;
 };
@@ -61,6 +63,7 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
   const errors: SessionErrors = {};
   const date = parseLocalDate(draft.date);
   const subject = draft.subject.trim();
+  const topic = typeof draft.topic === "string" ? draft.topic.trim() : "";
   const minutes = Number(draft.minutes);
 
   if (!draft.date.trim()) {
@@ -72,6 +75,8 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
   }
 
   if (!subject) errors.subject = "Enter or choose a subject.";
+
+  if (!topic) errors.topic = "Enter a topic for this session.";
 
   if (!draft.minutes.trim()) {
     errors.minutes = "Enter the minutes you studied.";
@@ -88,11 +93,11 @@ export function validateSessionDraft(draft: SessionDraft, today: Date): SessionE
 
 export function createSampleSessions(today: Date): StudySession[] {
   const samples = [
-    { subject: "Maths", minutes: 65, confidence: 4, daysAgo: 0 },
-    { subject: "Physics", minutes: 45, confidence: 3, daysAgo: 1 },
-    { subject: "Chemistry", minutes: 50, confidence: 3, daysAgo: 3 },
-    { subject: "Biology", minutes: 60, confidence: 5, daysAgo: 5 },
-    { subject: "English", minutes: 40, confidence: 4, daysAgo: 6 },
+    { subject: "Maths", topic: "Quadratic equations", minutes: 65, confidence: 4, daysAgo: 0 },
+    { subject: "Physics", topic: "Optics and lenses", minutes: 45, confidence: 3, daysAgo: 1 },
+    { subject: "Chemistry", topic: "Periodic table trends", minutes: 50, confidence: 3, daysAgo: 3 },
+    { subject: "Biology", topic: "Cell division", minutes: 60, confidence: 5, daysAgo: 5 },
+    { subject: "English", topic: "Essay writing", minutes: 40, confidence: 4, daysAgo: 6 },
   ];
 
   return samples.map((sample, index) => {
@@ -101,6 +106,7 @@ export function createSampleSessions(today: Date): StudySession[] {
       id: `sample-${index + 1}`,
       date: localDateString(date),
       subject: sample.subject,
+      topic: sample.topic,
       minutes: sample.minutes,
       confidence: sample.confidence,
     };
@@ -257,4 +263,4 @@ export function formatStudyTime(minutes: number): string {
   if (hours === 0) return `${remainder}m`;
   if (remainder === 0) return `${hours}h`;
   return `${hours}h ${remainder}m`;
-}
+    }
