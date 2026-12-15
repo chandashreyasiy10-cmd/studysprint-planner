@@ -74,13 +74,33 @@ const THEME_STORAGE_KEY = "studysprint.theme.v1";
 const CUSTOM_SUBJECT = "__custom_subject__";
 const ALL_SUBJECTS = "__all_subjects__";
 const DEFAULT_EXAM_NAME = "HS Board Exam";
+const MIN_GOAL_HOURS = 1;
+const MAX_GOAL_HOURS = 168;
+const GOAL_ERROR_MESSAGE = "Enter a goal between 1 and 168 hours.";
+const FALLBACK_TOPIC = "General study";
 
-const emptyDraft = (): SessionDraft => ({
+// `topic` is optional on stored sessions so older saved data and older tests keep working,
+// but it is required on the form draft.
+type TopicSession = StudySession & { topic?: string };
+type SessionFormDraft = SessionDraft & { topic: string };
+type SessionFormErrors = SessionErrors & { topic?: string };
+
+const emptyDraft = (): SessionFormDraft => ({
   date: "",
   subject: "",
+  topic: "",
   minutes: "",
   confidence: 3,
 });
+
+function getTopic(session: StudySession): string {
+  const topic = (session as TopicSession).topic;
+  return typeof topic === "string" && topic.trim() ? topic.trim() : FALLBACK_TOPIC;
+}
+
+function isValidGoal(value: number): boolean {
+  return Number.isFinite(value) && value >= MIN_GOAL_HOURS && value <= MAX_GOAL_HOURS;
+}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -114,8 +134,9 @@ function StudySprint() {
   const [examNameDraft, setExamNameDraft] = useState(DEFAULT_EXAM_NAME);
   const [examDateDraft, setExamDateDraft] = useState("");
   const [examError, setExamError] = useState("");
-  const [form, setForm] = useState<SessionDraft>(emptyDraft);
-  const [errors, setErrors] = useState<SessionErrors>({});
+  const [form, setForm] = useState<SessionFormDraft>(emptyDraft);
+  const [isCustomSubject, setIsCustomSubject] = useState(false);
+  const [errors, setErrors] = useState<SessionFormErrors>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
   const [goalInput, setGoalInput] = useState(String(DEFAULT_WEEKLY_GOAL_HOURS));
@@ -147,12 +168,12 @@ function StudySprint() {
 
       const restoredGoal = Number(savedGoal);
       setSessions(restoredSessions);
-      setGoalHours(Number.isFinite(restoredGoal) && restoredGoal > 0 ? restoredGoal : DEFAULT_WEEKLY_GOAL_HOURS);
-      setGoalInput(
-        Number.isFinite(restoredGoal) && restoredGoal > 0
-          ? String(restoredGoal)
-          : String(DEFAULT_WEEKLY_GOAL_HOURS),
-      );
+      const safeGoal =
+        savedGoal !== null && savedGoal.trim() !== "" && isValidGoal(restoredGoal)
+          ? restoredGoal
+          : DEFAULT_WEEKLY_GOAL_HOURS;
+      setGoalHours(safeGoal);
+      setGoalInput(String(safeGoal));
       setTheme(savedTheme === "dark" ? "dark" : "light");
       setExamName(restoredExam.name);
       setExamNameDraft(restoredExam.name);
@@ -221,7 +242,10 @@ function StudySprint() {
   const filteredSessions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return sortSessionsNewestFirst(sessions).filter((session) => {
-      const matchesSearch = !query || session.subject.toLocaleLowerCase().includes(query);
+      const matchesSearch =
+        !query ||
+        session.subject.toLocaleLowerCase().includes(query) ||
+        getTopic(session).toLocaleLowerCase().includes(query);
       const matchesSubject = subjectFilter === ALL_SUBJECTS || session.subject === subjectFilter;
       const matchesFrom = !fromDate || session.date >= fromDate;
       const matchesTo = !toDate || session.date <= toDate;
@@ -229,27 +253,40 @@ function StudySprint() {
     });
   }, [fromDate, search, sessions, subjectFilter, toDate]);
 
-  const selectedSubject = STANDARD_SUBJECTS.includes(form.subject as (typeof STANDARD_SUBJECTS)[number])
-    ? form.subject
-    : form.subject
-      ? CUSTOM_SUBJECT
-      : "";
+  const selectedSubject = isCustomSubject ? CUSTOM_SUBJECT : form.subject;
 
-  function updateForm(changes: Partial<SessionDraft>) {
+  function handleSubjectSelect(value: string) {
+    if (value === CUSTOM_SUBJECT) {
+      setIsCustomSubject(true);
+      if (!isCustomSubject) updateForm({ subject: "" });
+      return;
+    }
+    setIsCustomSubject(false);
+    updateForm({ subject: value });
+  }
+
+  function updateForm(changes: Partial<SessionFormDraft>) {
     setForm((previous) => ({ ...previous, ...changes }));
     setErrors({});
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const validation = validateSessionDraft(form, new Date());
+    const validation: SessionFormErrors = { ...validateSessionDraft(form, new Date()) };
+    if (!form.subject.trim() && !validation.subject) {
+      validation.subject = isCustomSubject ? "Enter a subject name." : "Choose a subject.";
+    }
+    if (!form.topic.trim() && !validation.topic) {
+      validation.topic = "Enter a topic for this session.";
+    }
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
 
-    const entry: StudySession = {
+    const entry: TopicSession = {
       id: editingId ?? globalThis.crypto.randomUUID(),
       date: form.date,
       subject: form.subject.trim(),
+      topic: form.topic.trim(),
       minutes: Number(form.minutes),
       confidence: form.confidence,
     };
@@ -262,15 +299,18 @@ function StudySprint() {
       ),
     );
     setEditingId(null);
+    setIsCustomSubject(false);
     setForm({ ...emptyDraft(), date: localDateString(new Date()) });
     setErrors({});
   }
 
   function startEditing(session: StudySession) {
     setEditingId(session.id);
+    setIsCustomSubject(!STANDARD_SUBJECTS.includes(session.subject as (typeof STANDARD_SUBJECTS)[number]));
     setForm({
       date: session.date,
       subject: session.subject,
+      topic: (session as TopicSession).topic?.trim() ?? "",
       minutes: String(session.minutes),
       confidence: session.confidence,
     });
@@ -280,14 +320,15 @@ function StudySprint() {
 
   function cancelEditing() {
     setEditingId(null);
+    setIsCustomSubject(false);
     setForm({ ...emptyDraft(), date: localDateString(new Date()) });
     setErrors({});
   }
 
   function saveGoal() {
     const nextGoal = Number(goalInput);
-    if (!Number.isFinite(nextGoal) || nextGoal <= 0) {
-      setGoalError("Choose a goal greater than zero.");
+    if (goalInput.trim() === "" || !isValidGoal(nextGoal)) {
+      setGoalError(GOAL_ERROR_MESSAGE);
       return;
     }
     setGoalHours(nextGoal);
@@ -411,17 +452,23 @@ function StudySprint() {
                   <Input
                     aria-label="Weekly study hours goal"
                     type="number"
-                    min="0.5"
+                    min="1"
+                    max="168"
                     step="0.5"
+                    inputMode="decimal"
                     value={goalInput}
-                    onChange={(event) => setGoalInput(event.target.value)}
+                    aria-invalid={Boolean(goalError)}
+                    onChange={(event) => {
+                      setGoalInput(event.target.value);
+                      if (goalError) setGoalError("");
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") saveGoal();
                     }}
                   />
                   <span className="text-sm text-muted-foreground">hours</span>
                 </div>
-                {goalError ? <p className="text-sm text-destructive">{goalError}</p> : null}
+                {goalError ? <InlineError>{goalError}</InlineError> : null}
                 <Button className="w-full" onClick={saveGoal}>
                   Save goal
                 </Button>
@@ -530,7 +577,7 @@ function StudySprint() {
             <div className="h-[270px] min-w-0 w-full sm:h-[280px]">
               {subjectMinutes.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={subjectMinutes} margin={{ top: 8, right: 6, left: -12, bottom: 0 }}>
+                  <BarChart data={subjectMinutes} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
                     <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 5" vertical={false} />
                     <XAxis
                       dataKey="subject"
@@ -549,7 +596,7 @@ function StudySprint() {
                       tickLine={false}
                       tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
                       tickFormatter={(value: number) => formatStudyTime(value)}
-                      width={48}
+                      width={64}
                     />
                     <Tooltip
                       cursor={{ fill: "var(--color-muted)", opacity: 0.45 }}
@@ -609,7 +656,7 @@ function StudySprint() {
                 <label className="text-sm font-medium text-foreground" htmlFor="subject-select">Subject</label>
                 <Select
                   value={selectedSubject}
-                  onValueChange={(value) => updateForm({ subject: value === CUSTOM_SUBJECT ? "" : value })}
+                  onValueChange={handleSubjectSelect}
                 >
                   <SelectTrigger id="subject-select" className="min-h-11">
                     <SelectValue placeholder="Choose a subject" />
@@ -621,16 +668,32 @@ function StudySprint() {
                     <SelectItem value={CUSTOM_SUBJECT}>Custom subject…</SelectItem>
                   </SelectContent>
                 </Select>
-                {selectedSubject === CUSTOM_SUBJECT ? (
+                {isCustomSubject ? (
                   <Input
                     aria-label="Custom subject"
                     className="mt-2 min-h-11"
                     placeholder="Type a subject"
                     value={form.subject}
                     onChange={(event) => updateForm({ subject: event.target.value })}
+                    aria-invalid={Boolean(errors.subject)}
                   />
                 ) : null}
                 {errors.subject ? <InlineError>{errors.subject}</InlineError> : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-foreground" htmlFor="session-topic">Topic</label>
+                <Input
+                  id="session-topic"
+                  className="min-h-11"
+                  placeholder="e.g., Algebra, Optics"
+                  maxLength={80}
+                  value={form.topic}
+                  onChange={(event) => updateForm({ topic: event.target.value })}
+                  aria-invalid={Boolean(errors.topic)}
+                  aria-describedby={errors.topic ? "topic-error" : undefined}
+                />
+                {errors.topic ? <InlineError id="topic-error">{errors.topic}</InlineError> : null}
               </div>
 
               <div className="space-y-1.5">
@@ -681,7 +744,7 @@ function StudySprint() {
           </section>
         </div>
 
-        <section aria-label="Study momentum widgets" className="mb-8 grid gap-3 lg:grid-cols-3">
+        <section aria-label="Study momentum widgets" className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -689,7 +752,7 @@ function StudySprint() {
                   <GraduationCap className="size-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-foreground">Exam countdown</h2>
+                  <h2 className="text-sm font-semibold text-foreground">Exam countdown</h2>
                   <p className="truncate text-xs text-muted-foreground">{examName}</p>
                 </div>
               </div>
@@ -710,7 +773,7 @@ function StudySprint() {
               <div className="mt-4 flex items-end justify-between gap-3">
                 <div>
                   <p className="font-display text-4xl leading-none text-violet-accent">
-                    {daysUntilExam === null ? "—" : Math.max(0, daysUntilExam)}
+                    {daysUntilExam === null ? "—" : Math.abs(daysUntilExam)}
                   </p>
                   <p className="mt-1 text-sm font-medium text-foreground">
                     {daysUntilExam !== null && daysUntilExam < 0 ? "days since exam" : "days left"}
@@ -746,12 +809,12 @@ function StudySprint() {
           </div>
 
           <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-chart-3/15 text-chart-3">
                   <Flame className="size-4" aria-hidden="true" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-foreground">Study streak</h2>
                   <p className="text-xs text-muted-foreground">Built one session at a time</p>
                 </div>
@@ -780,7 +843,7 @@ function StudySprint() {
             </p>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
+          <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:col-span-2 sm:p-5 lg:col-span-1">
             <div className="flex items-start gap-2.5">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                 <Users className="size-4" aria-hidden="true" />
@@ -833,9 +896,9 @@ function StudySprint() {
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input
-                aria-label="Search by subject"
+                aria-label="Search by subject or topic"
                 className="min-h-11 pl-9"
-                placeholder="Search subjects…"
+                placeholder="Search subjects or topics…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -892,6 +955,9 @@ function StudySprint() {
                           {formatStudyTime(session.minutes)}
                         </span>
                       </div>
+                      <p className="mt-1 truncate text-sm font-medium text-foreground" title={getTopic(session)}>
+                        {getTopic(session)}
+                      </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                         <span>{formatSessionDate(session.date)}</span>
                         <span className="flex items-center gap-1" aria-label={`${session.confidence} out of 5 confidence`}>
@@ -918,7 +984,10 @@ function StudySprint() {
                       className="size-9 text-destructive hover:text-destructive"
                       title={`Delete ${session.subject} session`}
                       aria-label={`Delete ${session.subject} session`}
-                      onClick={() => setSessions((previous) => previous.filter((entry) => entry.id !== session.id))}
+                      onClick={() => {
+                        if (editingId === session.id) cancelEditing();
+                        setSessions((previous) => previous.filter((entry) => entry.id !== session.id));
+                      }}
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
                     </Button>
@@ -970,8 +1039,8 @@ function SummaryCard({
 
   return (
     <div className="rounded-lg border border-border bg-card p-3 shadow-sm sm:p-5">
-      <div className="flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-        <span className={toneClass}>{icon}</span>
+      <div className={`flex size-9 items-center justify-center rounded-lg ${toneClass}`}>
+        {icon}
       </div>
       <p className="mt-3 text-xs font-medium text-muted-foreground sm:mt-4 sm:text-sm">{label}</p>
       <p className="mt-1 truncate text-lg font-semibold text-foreground sm:text-xl" title={value}>{value}</p>
@@ -999,10 +1068,11 @@ function DatePicker({
   disabledAfter?: Date;
   ariaLabel?: string;
 }) {
+  const [open, setOpen] = useState(false);
   const date = value ? parseLocalDate(value) : null;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           id={id}
@@ -1022,7 +1092,10 @@ function DatePicker({
           mode="single"
           selected={date ?? undefined}
           onSelect={(selectedDate) => {
-            if (selectedDate) onChange(localDateString(selectedDate));
+            if (selectedDate) {
+              onChange(localDateString(selectedDate));
+              setOpen(false);
+            }
           }}
           disabled={disabledAfter ? { after: disabledAfter } : undefined}
           initialFocus
