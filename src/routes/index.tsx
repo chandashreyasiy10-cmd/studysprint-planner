@@ -78,6 +78,7 @@ const MIN_GOAL_HOURS = 1;
 const MAX_GOAL_HOURS = 168;
 const GOAL_ERROR_MESSAGE = "Enter a goal between 1 and 168 hours.";
 const FALLBACK_TOPIC = "General study";
+const HISTORY_PREVIEW_COUNT = 6;
 
 // `topic` is optional on stored sessions so older saved data and older tests keep working,
 // but it is required on the form draft.
@@ -145,6 +146,7 @@ function StudySprint() {
   const [subjectFilter, setSubjectFilter] = useState(ALL_SUBJECTS);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [showAllHistory, setShowAllHistory] = useState(false);
 
   useEffect(() => {
     const currentDate = new Date();
@@ -160,10 +162,14 @@ function StudySprint() {
       if (savedSessions === null) {
         restoredSessions = createSampleSessions(currentDate);
       } else {
-        const parsed: unknown = JSON.parse(savedSessions);
-        restoredSessions = Array.isArray(parsed)
-          ? parsed.filter(isStudySession)
-          : createSampleSessions(currentDate);
+        try {
+          const parsed: unknown = JSON.parse(savedSessions);
+          restoredSessions = Array.isArray(parsed)
+            ? parsed.filter(isStudySession)
+            : createSampleSessions(currentDate);
+        } catch {
+          restoredSessions = createSampleSessions(currentDate);
+        }
       }
 
       const restoredGoal = Number(savedGoal);
@@ -252,6 +258,9 @@ function StudySprint() {
       return matchesSearch && matchesSubject && matchesFrom && matchesTo;
     });
   }, [fromDate, search, sessions, subjectFilter, toDate]);
+  const visibleSessions = showAllHistory
+    ? filteredSessions
+    : filteredSessions.slice(0, HISTORY_PREVIEW_COUNT);
 
   const selectedSubject = isCustomSubject ? CUSTOM_SUBJECT : form.subject;
 
@@ -359,6 +368,14 @@ function StudySprint() {
     setExamEditing(true);
   }
 
+  function jumpTo(id: string) {
+    if (id === "top") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function clearFilters() {
     setSearch("");
     setSubjectFilter(ALL_SUBJECTS);
@@ -409,7 +426,7 @@ function StudySprint() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-4 pb-12 pt-7 sm:px-6 sm:pt-9 lg:px-10 lg:pt-10">
+      <main className="mx-auto max-w-[1440px] px-4 pb-24 pt-7 sm:px-6 sm:pt-9 lg:px-10 lg:pt-10">
         <section className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-primary">
@@ -621,7 +638,7 @@ function StudySprint() {
             </div>
           </section>
 
-          <section aria-labelledby="session-form-heading" className="rounded-lg border border-border bg-card p-5 shadow-sm sm:p-6">
+          <section id="add-session" aria-labelledby="session-form-heading" className="scroll-mt-4 rounded-lg border border-border bg-card p-5 shadow-sm sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
                 <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-primary">
@@ -744,7 +761,7 @@ function StudySprint() {
           </section>
         </div>
 
-        <section aria-label="Study momentum widgets" className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <section id="momentum" aria-label="Study momentum widgets" className="mb-8 scroll-mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -875,13 +892,15 @@ function StudySprint() {
           </div>
         </section>
 
-        <section aria-labelledby="history-heading" className="mb-8">
+        <section id="history" aria-labelledby="history-heading" className="mb-8 scroll-mt-4">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="mb-1 text-xs font-semibold uppercase tracking-[0.1em] text-primary">Your records</p>
               <h2 id="history-heading" className="text-lg font-semibold text-foreground">Study history</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {filteredSessions.length} {filteredSessions.length === 1 ? "session" : "sessions"} shown
+                {visibleSessions.length < filteredSessions.length
+                  ? `Showing ${visibleSessions.length} of ${filteredSessions.length} sessions`
+                  : `${filteredSessions.length} ${filteredSessions.length === 1 ? "session" : "sessions"} shown`}
               </p>
             </div>
             {sessions.length === 0 ? (
@@ -939,8 +958,9 @@ function StudySprint() {
           </div>
 
           {filteredSessions.length > 0 ? (
+            <>
             <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Saved study sessions">
-              {filteredSessions.map((session) => (
+              {visibleSessions.map((session) => (
                 <li key={session.id} className="relative min-w-0 rounded-lg border border-border bg-card p-4 shadow-sm">
                   <div className="flex min-w-0 items-center gap-3 pr-20">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
@@ -995,6 +1015,18 @@ function StudySprint() {
                 </li>
               ))}
             </ul>
+            {filteredSessions.length > HISTORY_PREVIEW_COUNT ? (
+              <div className="mt-4 flex justify-center">
+                <Button
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => setShowAllHistory((current) => !current)}
+                >
+                  {showAllHistory ? "Show fewer sessions" : `Show all ${filteredSessions.length} sessions`}
+                </Button>
+              </div>
+            ) : null}
+            </>
           ) : sessions.length > 0 ? (
             <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
               <Search className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
@@ -1014,6 +1046,29 @@ function StudySprint() {
           Your study sessions and goal stay saved in this browser.
         </p>
       </main>
+
+      <nav
+        aria-label="Quick jump"
+        className="fixed bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card/95 p-1 shadow-lg backdrop-blur"
+      >
+        {[
+          { id: "top", label: "Top" },
+          { id: "add-session", label: "Add" },
+          { id: "momentum", label: "Streak" },
+          { id: "history", label: "History" },
+        ].map((item) => (
+          <Button
+            key={item.id}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 rounded-full px-3.5 text-xs font-semibold"
+            onClick={() => jumpTo(item.id)}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -1157,4 +1212,4 @@ function readExamSettings(value: string | null, today: Date): { name: string; da
   } catch {
     return fallback;
   }
-}
+          }
