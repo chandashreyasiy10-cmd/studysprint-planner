@@ -238,8 +238,15 @@ function StudySprint() {
   const streak = today
     ? getStudyStreak(sessions, today)
     : { days: 0, protected: false, needsSessionToday: true };
-  const peerPace = getPeerPace(weekMinutes);
-  const daysUntilExam = today && examDate ? getDaysUntilDate(examDate, today) : null;
+  const peerPace = getPeerPace(weekMinutes)
+    const examDay = today && examDate ? parseLocalDate(examDate) : null;
+  const daysUntilExam =
+    today && examDay
+      ? Math.round(
+          (Date.UTC(examDay.getFullYear(), examDay.getMonth(), examDay.getDate()) -
+            Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86_400_000,
+        )
+      : null;
 
   const historySubjects = useMemo(
     () => [...new Set(sessions.map((session) => session.subject))].sort((a, b) => a.localeCompare(b)),
