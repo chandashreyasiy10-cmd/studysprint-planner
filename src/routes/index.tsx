@@ -76,6 +76,7 @@ const ALL_SUBJECTS = "__all_subjects__";
 const DEFAULT_EXAM_NAME = "HS Board Exam";
 const MIN_GOAL_HOURS = 1;
 const MAX_GOAL_HOURS = 168;
+const MAX_DAY_MINUTES = 1440;
 const GOAL_ERROR_MESSAGE = "Enter a goal between 1 and 168 hours.";
 const FALLBACK_TOPIC = "General study";
 const HISTORY_PREVIEW_COUNT = 6;
@@ -225,7 +226,6 @@ function StudySprint() {
       // The selected theme remains active until this page is closed.
     }
   }, [hydrated, theme]);
-
   const weekSessions = useMemo(
     () => (today ? sessionsInLastSevenDays(sessions, today) : []),
     [sessions, today],
@@ -245,6 +245,13 @@ function StudySprint() {
     () => [...new Set(sessions.map((session) => session.subject))].sort((a, b) => a.localeCompare(b)),
     [sessions],
   );
+
+  useEffect(() => {
+    if (subjectFilter !== ALL_SUBJECTS && !historySubjects.includes(subjectFilter)) {
+      setSubjectFilter(ALL_SUBJECTS);
+    }
+  }, [historySubjects, subjectFilter]);
+
   const filteredSessions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return sortSessionsNewestFirst(sessions).filter((session) => {
@@ -287,6 +294,12 @@ function StudySprint() {
     }
     if (!form.topic.trim() && !validation.topic) {
       validation.topic = "Enter a topic for this session.";
+    }
+    const otherMinutes = sessions
+      .filter((session) => session.date === form.date && session.id !== editingId)
+      .reduce((total, session) => total + session.minutes, 0);
+    if (!validation.minutes && otherMinutes + Number(form.minutes) > MAX_DAY_MINUTES) {
+      validation.minutes = `Daily limit is ${MAX_DAY_MINUTES} minutes. You can add ${Math.max(0, MAX_DAY_MINUTES - otherMinutes)} more for this date.`;
     }
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
@@ -391,6 +404,9 @@ function StudySprint() {
     ? "You've reached this week's study goal. Keep the momentum going!"
     : `You're ${formatGoalHours(progress.remainingHours)} hours short of this week's target.`;
 
+  if (!hydrated) {
+    return <p role="status" className="p-6 text-sm text-muted-foreground">Loading your planner…</p>;
+  }
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border bg-card/80">
@@ -532,7 +548,6 @@ function StudySprint() {
             <p className="text-sm leading-6 text-foreground">{goalMessage}</p>
           </div>
         </section>
-
         <section aria-label="Weekly summary" className="mb-7 grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
           <SummaryCard
             icon={<Clock3 className="size-4" aria-hidden="true" />}
@@ -655,7 +670,6 @@ function StudySprint() {
                 </Button>
               ) : null}
             </div>
-
             <form className="space-y-4" onSubmit={handleSubmit} noValidate>
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground" htmlFor="session-date">Date</label>
@@ -668,7 +682,6 @@ function StudySprint() {
                 />
                 {errors.date ? <InlineError>{errors.date}</InlineError> : null}
               </div>
-
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground" htmlFor="subject-select">Subject</label>
                 <Select
@@ -697,7 +710,6 @@ function StudySprint() {
                 ) : null}
                 {errors.subject ? <InlineError>{errors.subject}</InlineError> : null}
               </div>
-
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground" htmlFor="session-topic">Topic</label>
                 <Input
@@ -712,7 +724,6 @@ function StudySprint() {
                 />
                 {errors.topic ? <InlineError id="topic-error">{errors.topic}</InlineError> : null}
               </div>
-
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground" htmlFor="study-minutes">Minutes studied</label>
                 <Input
@@ -720,6 +731,7 @@ function StudySprint() {
                   className="min-h-11"
                   type="number"
                   min="1"
+                  max={MAX_DAY_MINUTES}
                   step="1"
                   inputMode="numeric"
                   placeholder="e.g. 45"
@@ -730,7 +742,6 @@ function StudySprint() {
                 />
                 {errors.minutes ? <InlineError id="minutes-error">{errors.minutes}</InlineError> : null}
               </div>
-
               <div className="space-y-1.5">
                 <p className="text-sm font-medium text-foreground">Confidence rating</p>
                 <div className="flex min-h-11 items-center gap-1" role="group" aria-label="Confidence rating from 1 to 5">
@@ -752,7 +763,6 @@ function StudySprint() {
                 </div>
                 {errors.confidence ? <InlineError>{errors.confidence}</InlineError> : null}
               </div>
-
               <Button type="submit" className="min-h-11 w-full gap-2">
                 {editingId ? <Check className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
                 {editingId ? "Save changes" : "Save session"}
@@ -760,7 +770,6 @@ function StudySprint() {
             </form>
           </section>
         </div>
-
         <section id="momentum" aria-label="Study momentum widgets" className="mb-8 scroll-mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
             <div className="flex items-start justify-between gap-3">
@@ -867,7 +876,7 @@ function StudySprint() {
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-foreground">Peer study pace</h2>
-                <p className="text-xs text-muted-foreground">Rolling seven-day hours</p>
+                <p className="text-xs text-muted-foreground">Rolling seven-day hours · Sample data</p>
               </div>
             </div>
             <div className="mt-3 space-y-1.5">
@@ -878,7 +887,7 @@ function StudySprint() {
                 >
                   <span className="w-6 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">#{entry.rank}</span>
                   <span className={`min-w-0 flex-1 truncate text-sm ${entry.isUser ? "font-semibold text-primary" : "text-foreground"}`}>
-                    {entry.name}{entry.isUser ? " · you" : ""}
+                    {entry.name}
                   </span>
                   <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{formatGoalHours(entry.hours)}h</span>
                 </div>
@@ -891,7 +900,6 @@ function StudySprint() {
             </p>
           </div>
         </section>
-
         <section id="history" aria-labelledby="history-heading" className="mb-8 scroll-mt-4">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -1212,4 +1220,4 @@ function readExamSettings(value: string | null, today: Date): { name: string; da
   } catch {
     return fallback;
   }
-          }
+}
