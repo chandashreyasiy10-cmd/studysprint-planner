@@ -13,7 +13,7 @@ Log study sessions, monitor rolling 7-day progress against a weekly study goal, 
 
 <br />
 
-**[Live Deployed App](PASTE_YOUR_LIVE_APP_LINK_HERE)** &nbsp;·&nbsp; **[Demo Walkthrough Video (Google Drive)](PASTE_YOUR_GOOGLE_DRIVE_VIDEO_LINK_HERE)** &nbsp;·&nbsp; **[GitHub Repository](https://github.com/chandashreyasiy10-cmd/studysprint-planner)**
+**[Live Deployed App](https://studysprint-planner-sigma.vercel.app)** &nbsp;·&nbsp; **[Demo Walkthrough Video (Google Drive)](PASTE_YOUR_GOOGLE_DRIVE_VIDEO_LINK_HERE)** &nbsp;·&nbsp; **[GitHub Repository](https://github.com/chandashreyasiy10-cmd/studysprint-planner)**
 
 </div>
 
