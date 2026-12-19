@@ -37,7 +37,7 @@ Students preparing for board and competitive examinations often lose track of ac
 | **F4** | **Search & Multi-Filters** | Real-time keyword search across both **Subject** and **Topic**, Subject dropdown filter, From/To DatePicker range filter, and a one-tap **Clear Filters** reset. |
 | **F5** | **Rolling 7-Day Dashboard & Chart** | Strictly evaluates the **last 7 days (today + previous 6 days)** across 4 summary cards (**Total Study Time**, **Weekly Goal Progress %**, **Weakest Subject** by lowest average confidence, and **Sessions Logged**) plus an interactive subject-wise **Recharts** bar chart. |
 | **F6** | **Dynamic Smart Alerts** | Top alert banners that automatically flag subjects not studied recently and report remaining weekly study hours (or a goal-met celebration state) in real time. |
-| **Bonus** | **Customizable Exam Countdown** | Editable target exam name (default: *HS Board Exam*) and date displaying exact remaining days — or elapsed days after the exam date. |
+| **Bonus** | **Customizable Exam Countdown** | Editable target exam name (default: *HS Board Exam*) and date displaying exact remaining days . |
 | **UX** | **Streak, Peer Pace & Theme Toggle** | Daily **Study Streak** indicator, weekly **Peer Study Pace** benchmark, and persistent **Light / Dark Mode** toggle designed for distraction-free mobile and desktop use. |
 
 ---
@@ -48,7 +48,7 @@ Students preparing for board and competitive examinations often lose track of ac
 - **Reliable Custom Subject State:** Uses dedicated state management so selecting *Custom Subject* keeps the text field open cleanly while typing, clearing, or editing an existing custom-subject entry.
 - **Safe Edit-While-Deleting Flow:** Deleting a session that is currently loaded in Edit mode cleanly cancels editing and resets the form instead of locking the submit button.
 - **Controlled DatePickers:** Selecting a date in the session form, exam countdown editor, or history filters immediately closes the calendar popover.
-- **Accurate Past Exam Dates:** Computes absolute day counts after an exam date passes (e.g., *"5 days since exam"*) rather than clamping to `0`.
+
 - **Backward-Compatible Topics:** Legacy sessions saved without a topic gracefully fall back to *"General study"* so existing user history never breaks.
 - **Mobile Layout Polish:** Summary cards, Exam Countdown, Study Streak badges, and chart axes are tuned to prevent clipping or overlap on narrow smartphone viewports.
 
